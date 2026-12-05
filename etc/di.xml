@@ -23,6 +23,27 @@
         xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
     <preference for="MSP\AdminRestriction\Api\RestrictInterface" type="MSP\AdminRestriction\Model\Restrict" />
 
+    <!--
+        Magento 2.4.9 maps the x-forwarded-for header in app/etc/di.xml, so RemoteAddress returns the
+        first X-Forwarded-For IP, which the client controls. The restriction keeps using the address
+        the web server sees (REMOTE_ADDR), as on 2.4.8 and older. Mapping the same item to REMOTE_ADDR
+        is needed because an empty array would be merged with the inherited items, not replace them.
+    -->
+    <virtualType name="MSP\AdminRestriction\Model\ServerRemoteAddress"
+                 type="Magento\Framework\HTTP\PhpEnvironment\RemoteAddress">
+        <arguments>
+            <argument name="alternativeHeaders" xsi:type="array">
+                <item name="x-forwarded-for" xsi:type="string">REMOTE_ADDR</item>
+            </argument>
+        </arguments>
+    </virtualType>
+
+    <type name="MSP\AdminRestriction\Model\Restrict">
+        <arguments>
+            <argument name="remoteAddress" xsi:type="object">MSP\AdminRestriction\Model\ServerRemoteAddress</argument>
+        </arguments>
+    </type>
+
     <type name="Magento\Framework\Console\CommandList">
         <arguments>
             <argument name="commands" xsi:type="array">
