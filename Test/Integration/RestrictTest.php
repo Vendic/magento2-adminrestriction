@@ -22,8 +22,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Magento 2.4.9 configures RemoteAddress to return the first X-Forwarded-For IP, which the client
- * controls. The IP restriction must keep using the address the web server sees (REMOTE_ADDR).
+ * Magento 2.4.9 configures RemoteAddress to return the first X-Forwarded-For IP, and modules can add
+ * other headers to it. The client controls all of them. The IP restriction must only use the address
+ * the web server sees (REMOTE_ADDR).
  *
  * @magentoAppIsolation enabled
  */
@@ -41,12 +42,16 @@ class RestrictTest extends TestCase
     {
         $this->objectManager = Bootstrap::getObjectManager();
 
-        // Configure RemoteAddress the way Magento 2.4.9's app/etc/di.xml does, so the test also
-        // proves the fix on 2.4.8, which reads REMOTE_ADDR by default.
+        // Configure RemoteAddress the way Magento 2.4.9's app/etc/di.xml does, plus the headers a module such
+        // as a GeoIP extension adds. The test then also covers 2.4.8, which reads REMOTE_ADDR by default.
         $this->objectManager->configure([
             RemoteAddress::class => [
                 'arguments' => [
-                    'alternativeHeaders' => ['x-forwarded-for' => 'HTTP_X_FORWARDED_FOR'],
+                    'alternativeHeaders' => [
+                        'x-forwarded-for' => 'HTTP_X_FORWARDED_FOR',
+                        'x-cf-connecting-ip' => 'HTTP_CF_CONNECTING_IP',
+                        'x-client-ip' => 'HTTP_X_REAL_IP',
+                    ],
                 ],
             ],
         ]);
@@ -59,20 +64,26 @@ class RestrictTest extends TestCase
     }
 
     /**
-     * @return array<string, array{string, string|null, bool}>
+     * @return array<string, array{string, array<string, string>, bool}>
      */
     public static function requestProvider(): array
     {
+        $allowed = self::ALLOWED_IP;
+        $other = self::OTHER_IP;
+
         return [
-            'allowed address' => [self::ALLOWED_IP, null, true],
-            'allowed address with another forwarded address' => [self::ALLOWED_IP, self::OTHER_IP, true],
-            'other address' => [self::OTHER_IP, null, false],
-            'other address with a spoofed allowed address' => [self::OTHER_IP, self::ALLOWED_IP, false],
-            'other address with a spoofed allowed address first' => [
-                self::OTHER_IP,
-                self::ALLOWED_IP . ', ' . self::OTHER_IP,
+            'allowed address' => [$allowed, [], true],
+            'allowed address with another forwarded address' => [$allowed, ['HTTP_X_FORWARDED_FOR' => $other], true],
+            'allowed address with another CF-Connecting-IP' => [$allowed, ['HTTP_CF_CONNECTING_IP' => $other], true],
+            'other address' => [$other, [], false],
+            'other address with a spoofed X-Forwarded-For' => [$other, ['HTTP_X_FORWARDED_FOR' => $allowed], false],
+            'other address with a spoofed X-Forwarded-For list' => [
+                $other,
+                ['HTTP_X_FORWARDED_FOR' => $allowed . ', ' . $other],
                 false,
             ],
+            'other address with a spoofed CF-Connecting-IP' => [$other, ['HTTP_CF_CONNECTING_IP' => $allowed], false],
+            'other address with a spoofed X-Real-IP' => [$other, ['HTTP_X_REAL_IP' => $allowed], false],
         ];
     }
 
@@ -82,9 +93,9 @@ class RestrictTest extends TestCase
      * @dataProvider requestProvider
      */
     #[DataProvider('requestProvider')]
-    public function testIsAllowedUsesTheServerAddress(string $remoteAddr, ?string $forwardedFor, bool $allowed): void
+    public function testIsAllowedUsesTheServerAddress(string $remoteAddr, array $headers, bool $allowed): void
     {
-        $this->prepareRequest($remoteAddr, $forwardedFor);
+        $this->prepareRequest($remoteAddr, $headers);
 
         self::assertSame($allowed, $this->createRestrict()->isAllowed());
     }
@@ -97,10 +108,10 @@ class RestrictTest extends TestCase
     #[DataProvider('requestProvider')]
     public function testTwoFactorAuthIsOnlyBypassedForTheServerAddress(
         string $remoteAddr,
-        ?string $forwardedFor,
+        array $headers,
         bool $allowed
     ): void {
-        $this->prepareRequest($remoteAddr, $forwardedFor);
+        $this->prepareRequest($remoteAddr, $headers);
         // Call the plugin directly: Magento caches plugin instances, so a plugin running through
         // TfaSession would keep the Restrict instance, and the address, of the first data set.
         $plugin = $this->objectManager->create(BypassTwoFactorAuth::class, [
@@ -110,20 +121,18 @@ class RestrictTest extends TestCase
         self::assertSame($allowed, $plugin->afterIsGranted($this->objectManager->create(TfaSession::class), false));
     }
 
-    private function prepareRequest(string $remoteAddr, ?string $forwardedFor): void
+    /**
+     * @param string $remoteAddr
+     * @param array<string, string> $headers
+     */
+    private function prepareRequest(string $remoteAddr, array $headers): void
     {
-        $server = ['REMOTE_ADDR' => $remoteAddr];
-        if ($forwardedFor !== null) {
-            $server['HTTP_X_FORWARDED_FOR'] = $forwardedFor;
-        }
-
         /** @var \Magento\Framework\App\Request\Http $request */
         $request = $this->objectManager->get(RequestInterface::class);
-        $request->setServer(new Parameters($server));
+        $request->setServer(new Parameters(['REMOTE_ADDR' => $remoteAddr] + $headers));
 
-        // RemoteAddress caches the address it read, so start from new instances.
+        // RemoteAddress caches the address it read, so start from a new instance.
         $this->objectManager->removeSharedInstance(RemoteAddress::class);
-        $this->objectManager->removeSharedInstance('MSP\AdminRestriction\Model\ServerRemoteAddress');
     }
 
     /**

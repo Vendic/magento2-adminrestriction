@@ -38,13 +38,14 @@ The module allows you to:
 
 ## Client IP address
 
-The module checks the address the web server reports in `REMOTE_ADDR`. It ignores the `X-Forwarded-For` header, which
-the client controls. Magento 2.4.9 makes `RemoteAddress` return the first `X-Forwarded-For` IP, so without this a
-request could pass the IP list by sending an allowed IP in that header.
+The module checks only the address the web server reports in `REMOTE_ADDR`. It does not use Magento's
+`RemoteAddress`, so it ignores `X-Forwarded-For`, `CF-Connecting-IP`, `X-Real-IP` and every other header the client
+can set. Since Magento 2.4.9, `RemoteAddress` returns the first `X-Forwarded-For` IP, and modules can add more headers
+to it, so a request could otherwise pass the IP list by sending an allowed IP in one of those headers.
 
-Behind a proxy, load balancer or CDN, let the web server resolve the real client into `REMOTE_ADDR` from the proxies
-you trust, for example with Apache `mod_remoteip` or the nginx `real_ip` module. Other alternative headers configured
-on `Magento\Framework\HTTP\PhpEnvironment\RemoteAddress` still apply, as on Magento 2.4.8 and older.
+Behind a proxy, load balancer or CDN, the web server has to resolve the real client into `REMOTE_ADDR` from the
+proxies you trust, for example with Apache `mod_remoteip` or the nginx `real_ip` module. Otherwise the module sees
+the proxy's address.
 
 ## Two-Factor Authentication Integration
 
