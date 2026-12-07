@@ -21,14 +21,15 @@
 namespace MSP\AdminRestriction\Model;
 
 use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\App\RequestInterface;
 use Magento\Framework\App\State;
-use Magento\Framework\HTTP\PhpEnvironment\RemoteAddress;
+use Magento\Framework\HTTP\PhpEnvironment\Request;
 use MSP\AdminRestriction\Api\RestrictInterface;
 
 class Restrict implements RestrictInterface
 {
     public function __construct(
-        private RemoteAddress $remoteAddress,
+        private RequestInterface $request,
         private ScopeConfigInterface $scopeConfig,
         private State $appState
     ) {
@@ -102,7 +103,7 @@ class Restrict implements RestrictInterface
             return;
         }
 
-        $ipAddress = $this->remoteAddress->getRemoteAddress();
+        $ipAddress = $this->getClientIp();
 
         $allowedRanges = $this->getAllowedRanges();
 
@@ -111,5 +112,23 @@ class Restrict implements RestrictInterface
         }
 
         return true;
+    }
+
+    /**
+     * Return the client IP the web server reports in REMOTE_ADDR.
+     *
+     * Deliberately not Magento's RemoteAddress: since 2.4.9 it returns the first X-Forwarded-For IP, and
+     * modules can add other headers to it. The client controls all of those headers. Behind a proxy or CDN,
+     * the web server must resolve the real client into REMOTE_ADDR (for example with mod_remoteip).
+     *
+     * @return string
+     */
+    private function getClientIp(): string
+    {
+        if (!$this->request instanceof Request) {
+            return '';
+        }
+
+        return (string) $this->request->getServer('REMOTE_ADDR', '');
     }
 }

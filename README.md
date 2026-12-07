@@ -36,6 +36,17 @@ The module allows you to:
 - Enable/disable IP restrictions
 - Define a comma-separated list of allowed IPs or CIDR notations (e.g., `127.0.0.1,192.168.0.0/24`)
 
+## Client IP address
+
+The module checks only the address the web server reports in `REMOTE_ADDR`. It does not use Magento's
+`RemoteAddress`, so it ignores `X-Forwarded-For`, `CF-Connecting-IP`, `X-Real-IP` and every other header the client
+can set. Since Magento 2.4.9, `RemoteAddress` returns the first `X-Forwarded-For` IP, and modules can add more headers
+to it, so a request could otherwise pass the IP list by sending an allowed IP in one of those headers.
+
+Behind a proxy, load balancer or CDN, the web server has to resolve the real client into `REMOTE_ADDR` from the
+proxies you trust, for example with Apache `mod_remoteip` or the nginx `real_ip` module. Otherwise the module sees
+the proxy's address.
+
 ## Two-Factor Authentication Integration
 
 This module intelligently integrates with Magento's 2FA capabilities:
