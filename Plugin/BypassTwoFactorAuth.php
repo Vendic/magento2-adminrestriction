@@ -9,7 +9,6 @@ namespace MSP\AdminRestriction\Plugin;
 
 use Magento\TwoFactorAuth\Model\TfaSession;
 use MSP\AdminRestriction\Api\RestrictInterface;
-use MSP\AdminRestriction\Model\Restrict\RestrictStatus;
 use MSP\SecuritySuiteCommon\Api\AlertInterface;
 
 class BypassTwoFactorAuth
@@ -17,12 +16,19 @@ class BypassTwoFactorAuth
     public function __construct(
         private AlertInterface $securitySuite,
         private RestrictInterface $restrict,
-    )
-    {
+    ) {
     }
 
     public function afterIsGranted(TfaSession $subject, $result): bool
     {
+        if ($result) {
+            return true;
+        }
+
+        if (!$this->restrict->isEnabled()) {
+            return false;
+        }
+
         if ($this->restrict->isAllowed()) {
             $this->securitySuite->event(
                 'MSP_AdminRestriction',
@@ -39,6 +45,6 @@ class BypassTwoFactorAuth
             AlertInterface::LEVEL_WARNING
         );
 
-        return $result;
+        return false;
     }
 }

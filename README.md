@@ -34,7 +34,8 @@ composer require vendic/magento2-adminrestriction
 
 The module allows you to:
 - Enable/disable IP restrictions
-- Define a comma-separated list of allowed IPs or CIDR notations (e.g., `127.0.0.1,192.168.0.0/24`)
+- Define a comma-separated list of allowed IPv4 or IPv6 addresses or CIDR ranges (e.g., `127.0.0.1,192.168.0.0/24,2001:db8::/32`)
+- Fail closed whenever the module is disabled (for 2FA bypass) or the authorized IP list is empty
 
 ## Client IP address
 

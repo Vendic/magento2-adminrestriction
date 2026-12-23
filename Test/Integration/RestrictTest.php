@@ -56,7 +56,13 @@ class RestrictTest extends TestCase
             ],
         ]);
 
-        $this->objectManager->get(MutableScopeConfigInterface::class)->setValue(
+        $config = $this->objectManager->get(MutableScopeConfigInterface::class);
+        $config->setValue(
+            RestrictInterface::XML_PATH_ENABLED,
+            '1',
+            'default'
+        );
+        $config->setValue(
             RestrictInterface::XML_PATH_AUTHORIZED_RANGES,
             self::ALLOWED_IP,
             'default'
@@ -119,6 +125,66 @@ class RestrictTest extends TestCase
         ]);
 
         self::assertSame($allowed, $plugin->afterIsGranted($this->objectManager->create(TfaSession::class), false));
+    }
+
+    public function testTwoFactorAuthIsNotBypassedWhenModuleIsDisabled(): void
+    {
+        $this->objectManager->get(MutableScopeConfigInterface::class)->setValue(
+            RestrictInterface::XML_PATH_ENABLED,
+            '0',
+            'default'
+        );
+        $this->prepareRequest(self::ALLOWED_IP, []);
+
+        $plugin = $this->objectManager->create(BypassTwoFactorAuth::class, [
+            'restrict' => $this->createRestrict(),
+        ]);
+
+        self::assertFalse($plugin->afterIsGranted($this->objectManager->create(TfaSession::class), false));
+    }
+
+    public function testEmptyAuthorizedRangesFailClosedForIpv4AndIpv6(): void
+    {
+        $this->objectManager->get(MutableScopeConfigInterface::class)->setValue(
+            RestrictInterface::XML_PATH_AUTHORIZED_RANGES,
+            '',
+            'default'
+        );
+
+        foreach ([self::ALLOWED_IP, '0.0.0.0', '::1', '2001:db8::1'] as $ip) {
+            $this->prepareRequest($ip, []);
+            $restrict = $this->createRestrict();
+            self::assertFalse($restrict->isAllowed(), sprintf('Expected empty ranges to deny %s', $ip));
+
+            $plugin = $this->objectManager->create(BypassTwoFactorAuth::class, [
+                'restrict' => $restrict,
+            ]);
+            self::assertFalse(
+                $plugin->afterIsGranted($this->objectManager->create(TfaSession::class), false),
+                sprintf('Expected empty ranges to keep 2FA enabled for %s', $ip)
+            );
+        }
+    }
+
+    public function testIpv6CidrRangesAreMatchedStrictly(): void
+    {
+        $this->objectManager->get(MutableScopeConfigInterface::class)->setValue(
+            RestrictInterface::XML_PATH_AUTHORIZED_RANGES,
+            '2001:db8::/32, ' . self::ALLOWED_IP . ',',
+            'default'
+        );
+
+        $this->prepareRequest('2001:db8::42', []);
+        self::assertTrue($this->createRestrict()->isAllowed());
+
+        $this->prepareRequest('::1', []);
+        self::assertFalse($this->createRestrict()->isAllowed());
+
+        $this->prepareRequest('2001:db9::1', []);
+        self::assertFalse($this->createRestrict()->isAllowed());
+
+        $this->prepareRequest('0.0.0.0', []);
+        self::assertFalse($this->createRestrict()->isAllowed());
     }
 
     /**

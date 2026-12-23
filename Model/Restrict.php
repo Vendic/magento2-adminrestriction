@@ -36,24 +36,76 @@ class Restrict implements RestrictInterface
     }
 
     /**
-     * Return true if IP is in range
-     * @param string $ipAddress
-     * @param string $range
+     * Return true if IP is in range (supports IPv4 and IPv6 single addresses or CIDR ranges)
+     * @param string|null $ipAddress
+     * @param string|null $range
      * @return bool
      */
     public function isIpInRange($ipAddress, $range)
     {
-        if (strpos($range, '/') === false) {
-            $range .= '/32';
+        $ipAddress = trim((string) $ipAddress);
+        $range = trim((string) $range);
+
+        if ($ipAddress === '' || $range === '') {
+            return false;
         }
 
-        list($range, $netmask) = explode('/', $range, 2);
-        $rangeDecimal = ip2long($range);
-        $ipDecimal = ip2long($ipAddress);
-        $wildcardDecimal = pow(2, (32 - $netmask)) - 1;
-        $netmaskDecimal = ~$wildcardDecimal;
+        $ipBin = @inet_pton($ipAddress);
+        if ($ipBin === false) {
+            return false;
+        }
 
-        return (bool) (($ipDecimal & $netmaskDecimal ) == ($rangeDecimal & $netmaskDecimal));
+        $parts = explode('/', $range, 2);
+        $subnet = trim($parts[0]);
+        $subnetBin = @inet_pton($subnet);
+
+        if ($subnetBin === false || strlen($ipBin) !== strlen($subnetBin)) {
+            return false;
+        }
+
+        $maxBits = strlen($ipBin) * 8;
+
+        if (count($parts) === 1) {
+            $prefixLength = $maxBits;
+        } else {
+            $rawPrefix = trim($parts[1]);
+            if ($rawPrefix === '' || !ctype_digit($rawPrefix)) {
+                return false;
+            }
+
+            $prefixLength = (int) $rawPrefix;
+            if ($prefixLength < 0 || $prefixLength > $maxBits) {
+                return false;
+            }
+        }
+
+        return $this->matchesPrefix($ipBin, $subnetBin, $prefixLength);
+    }
+
+    /**
+     * Compare two binary IP addresses against a validated CIDR prefix length.
+     *
+     * @param string $ipBin
+     * @param string $subnetBin
+     * @param int $prefixLength
+     * @return bool
+     */
+    private function matchesPrefix(string $ipBin, string $subnetBin, int $prefixLength): bool
+    {
+        $fullBytes = intdiv($prefixLength, 8);
+        $remainingBits = $prefixLength % 8;
+
+        if ($fullBytes > 0 && substr($ipBin, 0, $fullBytes) !== substr($subnetBin, 0, $fullBytes)) {
+            return false;
+        }
+
+        if ($remainingBits === 0) {
+            return true;
+        }
+
+        $mask = (~(0xFF >> $remainingBits)) & 0xFF;
+
+        return (ord($ipBin[$fullBytes]) & $mask) === (ord($subnetBin[$fullBytes]) & $mask);
     }
 
     /**
@@ -79,8 +131,14 @@ class Restrict implements RestrictInterface
      */
     public function getAllowedRanges()
     {
-        $ranges = $this->scopeConfig->getValue(RestrictInterface::XML_PATH_AUTHORIZED_RANGES);
-        return preg_split('/\s*[,;]+\s*/', $ranges ?? '');
+        $ranges = trim((string) $this->scopeConfig->getValue(RestrictInterface::XML_PATH_AUTHORIZED_RANGES));
+        if ($ranges === '') {
+            return [];
+        }
+
+        $parts = preg_split('/[\s,;]+/', $ranges, -1, PREG_SPLIT_NO_EMPTY);
+
+        return is_array($parts) ? $parts : [];
     }
 
     /**
@@ -98,20 +156,21 @@ class Restrict implements RestrictInterface
      */
     public function isAllowed()
     {
-        // Always allow admin access in developer mode.
         if ($this->appState->getMode() === State::MODE_DEVELOPER) {
-            return;
+            return false;
         }
 
         $ipAddress = $this->getClientIp();
-
-        $allowedRanges = $this->getAllowedRanges();
-
-        if (!empty($allowedRanges)) {
-            return $this->isMatchingIp($ipAddress, $allowedRanges);
+        if ($ipAddress === '') {
+            return false;
         }
 
-        return true;
+        $allowedRanges = $this->getAllowedRanges();
+        if ($allowedRanges === []) {
+            return false;
+        }
+
+        return $this->isMatchingIp($ipAddress, $allowedRanges);
     }
 
     /**
