@@ -32,7 +32,7 @@ interface RestrictInterface
     public function isAllowed();
 
     /**
-     * Return a list of denied IPs
+     * Return a list of configured authorized IP addresses and CIDR ranges
      * @return array
      */
     public function getAllowedRanges();

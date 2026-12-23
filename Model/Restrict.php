@@ -21,6 +21,7 @@
 namespace MSP\AdminRestriction\Model;
 
 use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\App\State;
 use Magento\Framework\HTTP\PhpEnvironment\Request;
@@ -28,32 +29,29 @@ use MSP\AdminRestriction\Api\RestrictInterface;
 
 class Restrict implements RestrictInterface
 {
+    private IpRangeParser $ipRangeParser;
+
     public function __construct(
         private RequestInterface $request,
         private ScopeConfigInterface $scopeConfig,
-        private State $appState
+        private State $appState,
+        ?IpRangeParser $ipRangeParser = null
     ) {
+        $this->ipRangeParser = $ipRangeParser ?? ObjectManager::getInstance()->get(IpRangeParser::class);
     }
 
     /**
-     * Return true if IP is in range
-     * @param string $ipAddress
-     * @param string $range
+     * Return true if IP is in range (supports IPv4 and IPv6 single addresses or CIDR ranges)
+     * @param string|null $ipAddress
+     * @param string|null $range
      * @return bool
      */
     public function isIpInRange($ipAddress, $range)
     {
-        if (strpos($range, '/') === false) {
-            $range .= '/32';
-        }
-
-        list($range, $netmask) = explode('/', $range, 2);
-        $rangeDecimal = ip2long($range);
-        $ipDecimal = ip2long($ipAddress);
-        $wildcardDecimal = pow(2, (32 - $netmask)) - 1;
-        $netmaskDecimal = ~$wildcardDecimal;
-
-        return (bool) (($ipDecimal & $netmaskDecimal ) == ($rangeDecimal & $netmaskDecimal));
+        return $this->ipRangeParser->matches(
+            $ipAddress === null ? null : (string) $ipAddress,
+            $range === null ? null : (string) $range
+        );
     }
 
     /**
@@ -74,13 +72,14 @@ class Restrict implements RestrictInterface
     }
 
     /**
-     * Return a list of allowed IPs
+     * Return a list of configured authorized IP addresses and CIDR ranges
      * @return array
      */
     public function getAllowedRanges()
     {
         $ranges = $this->scopeConfig->getValue(RestrictInterface::XML_PATH_AUTHORIZED_RANGES);
-        return preg_split('/\s*[,;]+\s*/', $ranges ?? '');
+
+        return $this->ipRangeParser->split($ranges === null ? null : (string) $ranges);
     }
 
     /**
@@ -98,20 +97,21 @@ class Restrict implements RestrictInterface
      */
     public function isAllowed()
     {
-        // Always allow admin access in developer mode.
         if ($this->appState->getMode() === State::MODE_DEVELOPER) {
-            return;
+            return false;
         }
 
         $ipAddress = $this->getClientIp();
-
-        $allowedRanges = $this->getAllowedRanges();
-
-        if (!empty($allowedRanges)) {
-            return $this->isMatchingIp($ipAddress, $allowedRanges);
+        if ($ipAddress === '') {
+            return false;
         }
 
-        return true;
+        $allowedRanges = $this->getAllowedRanges();
+        if ($allowedRanges === []) {
+            return false;
+        }
+
+        return $this->isMatchingIp($ipAddress, $allowedRanges);
     }
 
     /**
