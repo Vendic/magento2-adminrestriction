@@ -12,6 +12,7 @@ use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\App\State;
 use MSP\AdminRestriction\Api\RestrictInterface;
+use MSP\AdminRestriction\Model\IpRangeParser;
 use MSP\AdminRestriction\Model\Restrict;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -39,6 +40,8 @@ class RestrictTest extends TestCase
             'ipv6 /32 mismatch' => ['2001:db9::1', '2001:db8::/32', false],
             'ipv6 non-byte-boundary /35 match' => ['2001:db8:1fff::1', '2001:db8::/35', true],
             'ipv6 non-byte-boundary /35 mismatch' => ['2001:db8:2000::1', '2001:db8::/35', false],
+            'ipv4-mapped ipv6 does not match ipv4 entry' => ['::ffff:203.0.113.10', '203.0.113.10', false],
+            'ipv4-mapped ipv6 matches ipv6 cidr entry' => ['::ffff:203.0.113.10', '::ffff:203.0.113.0/120', true],
             'ipv6 loopback against empty range' => ['::1', '', false],
             'ipv4 zero address against empty range' => ['0.0.0.0', '', false],
             'ipv4 against empty range' => ['203.0.113.10', '', false],
@@ -103,26 +106,43 @@ class RestrictTest extends TestCase
         self::assertSame($expected, $restrict->getAllowedRanges());
     }
 
-    public function testIsAllowedReturnsFalseInDeveloperMode(): void
+    /**
+     * @return array<string, array{string, bool}>
+     */
+    public static function applicationModeProvider(): array
     {
-        $restrict = $this->createRestrict('203.0.113.10', '203.0.113.10', State::MODE_DEVELOPER);
+        return [
+            'developer mode always denies' => [State::MODE_DEVELOPER, false],
+            'default mode enforces allowlist' => [State::MODE_DEFAULT, true],
+            'production mode enforces allowlist' => [State::MODE_PRODUCTION, true],
+        ];
+    }
 
-        self::assertFalse($restrict->isAllowed());
+    /**
+     * @dataProvider applicationModeProvider
+     */
+    #[DataProvider('applicationModeProvider')]
+    public function testIsAllowedRespectsApplicationMode(string $mode, bool $expected): void
+    {
+        $restrict = $this->createRestrict('203.0.113.10', '203.0.113.10', $mode);
+
+        self::assertSame($expected, $restrict->isAllowed());
     }
 
     public function testIsAllowedFailsClosedWhenAuthorizedRangesEmpty(): void
     {
-        foreach (['203.0.113.10', '0.0.0.0', '::1', '2001:db8::1'] as $ip) {
-            $restrict = $this->createRestrict($ip, '', State::MODE_PRODUCTION);
-            self::assertFalse($restrict->isAllowed(), sprintf('Expected empty ranges to deny %s', $ip));
+        foreach ([State::MODE_DEFAULT, State::MODE_PRODUCTION] as $mode) {
+            foreach (['203.0.113.10', '0.0.0.0', '::1', '2001:db8::1'] as $ip) {
+                $restrict = $this->createRestrict($ip, '', $mode);
+                self::assertFalse($restrict->isAllowed(), sprintf('Expected empty ranges to deny %s in %s mode', $ip, $mode));
+            }
         }
     }
 
-    public function testIsAllowedFailsClosedWhenRemoteAddrMissing(): void
+    public function testIsAllowedFailsClosedWhenRemoteAddrEmptyOrAbsent(): void
     {
-        $restrict = $this->createRestrict('', '203.0.113.10', State::MODE_PRODUCTION);
-
-        self::assertFalse($restrict->isAllowed());
+        self::assertFalse($this->createRestrict('', '203.0.113.10', State::MODE_PRODUCTION)->isAllowed());
+        self::assertFalse($this->createRestrict(null, '203.0.113.10', State::MODE_PRODUCTION)->isAllowed());
     }
 
     public function testIsAllowedFailsClosedWhenRequestIsNotPhpEnvironmentRequest(): void
@@ -133,7 +153,7 @@ class RestrictTest extends TestCase
         $appState = $this->createStub(State::class);
         $appState->method('getMode')->willReturn(State::MODE_PRODUCTION);
 
-        $restrict = new Restrict($request, $scopeConfig, $appState);
+        $restrict = new Restrict($request, $scopeConfig, $appState, new IpRangeParser());
 
         self::assertFalse($restrict->isAllowed());
     }
@@ -155,11 +175,11 @@ class RestrictTest extends TestCase
         );
     }
 
-    private function createRestrict(string $remoteAddr, ?string $ranges, string $mode): Restrict
+    private function createRestrict(?string $remoteAddr, ?string $ranges, string $mode): Restrict
     {
         $request = $this->createStub(HttpRequest::class);
         $request->method('getServer')->willReturnCallback(
-            static fn (?string $name = null, mixed $default = null): mixed => $name === 'REMOTE_ADDR'
+            static fn (?string $name = null, mixed $default = null): mixed => $name === 'REMOTE_ADDR' && $remoteAddr !== null
                 ? $remoteAddr
                 : $default
         );
@@ -174,6 +194,6 @@ class RestrictTest extends TestCase
         $appState = $this->createStub(State::class);
         $appState->method('getMode')->willReturn($mode);
 
-        return new Restrict($request, $scopeConfig, $appState);
+        return new Restrict($request, $scopeConfig, $appState, new IpRangeParser());
     }
 }

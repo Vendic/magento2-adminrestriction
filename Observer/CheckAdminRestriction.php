@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace MSP\AdminRestriction\Observer;
 
+use Magento\Framework\App\Action\Action;
+use Magento\Framework\App\ActionFlag;
+use Magento\Framework\App\ActionInterface;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\State;
@@ -16,19 +19,26 @@ use MSP\SecuritySuiteCommon\Api\LockDownInterface;
 
 class CheckAdminRestriction implements ObserverInterface
 {
-    private const XML_PATH_CONFIG_ENABLE = 'twofactorauth/general/enable';
+    public const XML_PATH_CONFIG_ENABLE = 'twofactorauth/general/enable';
 
     private State $appState;
+    private ActionFlag $actionFlag;
 
+    /**
+     * Optional trailing dependencies default via ObjectManager to preserve constructor
+     * backward compatibility for any caller instantiating this observer with 5 arguments.
+     */
     public function __construct(
         private RestrictInterface $restrict,
         private AlertInterface $securitySuite,
         private LockDownInterface $lockDown,
         private Manager $moduleManager,
         private ScopeConfigInterface $scopeConfig,
-        ?State $appState = null
+        ?State $appState = null,
+        ?ActionFlag $actionFlag = null
     ) {
         $this->appState = $appState ?? ObjectManager::getInstance()->get(State::class);
+        $this->actionFlag = $actionFlag ?? ObjectManager::getInstance()->get(ActionFlag::class);
     }
 
     public function execute(Observer $observer): void
@@ -78,6 +88,17 @@ class CheckAdminRestriction implements ObserverInterface
         );
 
         $action = $observer->getData('controller_action');
-        $this->lockDown->doActionLockdown($action, __('Unauthorized access attempt'));
+        $message = __('Unauthorized access attempt');
+
+        if ($action instanceof Action) {
+            $this->lockDown->doActionLockdown($action, $message);
+            return;
+        }
+
+        // Support modern Magento 2.4 ActionInterface controllers without triggering TypeError
+        // against LockDownInterface::doActionLockdown(Action $action, ...).
+        /** @phpstan-ignore argument.type (Magento core ActionFlag::set() PHPDoc says string, core passes bool) */
+        $this->actionFlag->set('', ActionInterface::FLAG_NO_DISPATCH, true);
+        $this->lockDown->doHttpLockdown($message);
     }
 }

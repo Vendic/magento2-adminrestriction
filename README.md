@@ -59,21 +59,42 @@ This module intelligently integrates with Magento's 2FA capabilities:
 | Not on whitelist | 2FA disabled | Access denied |
 | Not on whitelist | 2FA enabled | 2FA verification required |
 
-## Emergency Command Line Access
+## Application Modes
 
-If you've accidentally locked yourself out of the admin panel, you can use these commands:
+- **`production` and `default` modes:** IP matching and admin restriction are active when enabled in configuration.
+- **`developer` mode:** `Restrict::isAllowed()` returns `false` (fail-closed for 2FA bypass), and `CheckAdminRestriction` skips lockdown so local development is not blocked.
 
-**Disable IP restrictions completely:**
+## Command Line Management
+
+All CLI commands validate IPv4, IPv6, and CIDR inputs before writing and clean the `config` cache after updating configuration.
+
+**Disable IP restrictions completely** (sets `enabled = 0`, keeps existing IP list):
 
 ```bash
 php bin/magento msp:security:admin_restriction:ip disable
 ```
 
-**Add new IP addresses to the whitelist:**
+**Replace the entire IP whitelist and enable restriction** (overwrites existing entries and sets `enabled = 1`):
 
 ```bash
-php bin/magento msp:security:admin_restriction:ip 127.0.0.1,192.168.0.0/24
+php bin/magento msp:security:admin_restriction:ip 127.0.0.1,192.168.0.0/24,2001:db8::/32
 ```
+
+**Append IP addresses or CIDR ranges to the existing whitelist** (preserves existing entries and does not change `enabled`):
+
+```bash
+php bin/magento msp:security:admin_restriction:add_ip 203.0.113.10,2001:db8::/32
+```
+
+## Testing
+
+This public repository does not ship a private CI workflow because Magento framework packages require authenticated Composer repositories. Run unit tests against any Magento 2.4.8+ or 2.4.9 project:
+
+```bash
+vendor/bin/phpunit vendor/vendic/magento2-adminrestriction/Test/Unit
+```
+
+Integration tests live under `Test/Integration/` and run through Magento's standard integration test framework.
 
 ## Maintenance
 

@@ -21,6 +21,7 @@
 namespace MSP\AdminRestriction\Model;
 
 use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\App\State;
 use Magento\Framework\HTTP\PhpEnvironment\Request;
@@ -28,11 +29,15 @@ use MSP\AdminRestriction\Api\RestrictInterface;
 
 class Restrict implements RestrictInterface
 {
+    private IpRangeParser $ipRangeParser;
+
     public function __construct(
         private RequestInterface $request,
         private ScopeConfigInterface $scopeConfig,
-        private State $appState
+        private State $appState,
+        ?IpRangeParser $ipRangeParser = null
     ) {
+        $this->ipRangeParser = $ipRangeParser ?? ObjectManager::getInstance()->get(IpRangeParser::class);
     }
 
     /**
@@ -43,69 +48,10 @@ class Restrict implements RestrictInterface
      */
     public function isIpInRange($ipAddress, $range)
     {
-        $ipAddress = trim((string) $ipAddress);
-        $range = trim((string) $range);
-
-        if ($ipAddress === '' || $range === '') {
-            return false;
-        }
-
-        $ipBin = @inet_pton($ipAddress);
-        if ($ipBin === false) {
-            return false;
-        }
-
-        $parts = explode('/', $range, 2);
-        $subnet = trim($parts[0]);
-        $subnetBin = @inet_pton($subnet);
-
-        if ($subnetBin === false || strlen($ipBin) !== strlen($subnetBin)) {
-            return false;
-        }
-
-        $maxBits = strlen($ipBin) * 8;
-
-        if (count($parts) === 1) {
-            $prefixLength = $maxBits;
-        } else {
-            $rawPrefix = trim($parts[1]);
-            if ($rawPrefix === '' || !ctype_digit($rawPrefix)) {
-                return false;
-            }
-
-            $prefixLength = (int) $rawPrefix;
-            if ($prefixLength < 0 || $prefixLength > $maxBits) {
-                return false;
-            }
-        }
-
-        return $this->matchesPrefix($ipBin, $subnetBin, $prefixLength);
-    }
-
-    /**
-     * Compare two binary IP addresses against a validated CIDR prefix length.
-     *
-     * @param string $ipBin
-     * @param string $subnetBin
-     * @param int $prefixLength
-     * @return bool
-     */
-    private function matchesPrefix(string $ipBin, string $subnetBin, int $prefixLength): bool
-    {
-        $fullBytes = intdiv($prefixLength, 8);
-        $remainingBits = $prefixLength % 8;
-
-        if ($fullBytes > 0 && substr($ipBin, 0, $fullBytes) !== substr($subnetBin, 0, $fullBytes)) {
-            return false;
-        }
-
-        if ($remainingBits === 0) {
-            return true;
-        }
-
-        $mask = (~(0xFF >> $remainingBits)) & 0xFF;
-
-        return (ord($ipBin[$fullBytes]) & $mask) === (ord($subnetBin[$fullBytes]) & $mask);
+        return $this->ipRangeParser->matches(
+            $ipAddress === null ? null : (string) $ipAddress,
+            $range === null ? null : (string) $range
+        );
     }
 
     /**
@@ -126,19 +72,14 @@ class Restrict implements RestrictInterface
     }
 
     /**
-     * Return a list of allowed IPs
+     * Return a list of configured authorized IP addresses and CIDR ranges
      * @return array
      */
     public function getAllowedRanges()
     {
-        $ranges = trim((string) $this->scopeConfig->getValue(RestrictInterface::XML_PATH_AUTHORIZED_RANGES));
-        if ($ranges === '') {
-            return [];
-        }
+        $ranges = $this->scopeConfig->getValue(RestrictInterface::XML_PATH_AUTHORIZED_RANGES);
 
-        $parts = preg_split('/[\s,;]+/', $ranges, -1, PREG_SPLIT_NO_EMPTY);
-
-        return is_array($parts) ? $parts : [];
+        return $this->ipRangeParser->split($ranges === null ? null : (string) $ranges);
     }
 
     /**
