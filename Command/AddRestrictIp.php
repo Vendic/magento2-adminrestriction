@@ -85,7 +85,15 @@ class AddRestrictIp extends Command
             return Command::FAILURE;
         }
 
-        $this->cacheManager->clean(['config']);
+        try {
+            $this->cacheManager->clean(['config']);
+        } catch (Throwable $e) {
+            $output->writeln(sprintf(
+                '<error>Authorized IP list was saved, but cleaning the config cache failed: %s</error>',
+                $e->getMessage()
+            ));
+            return Command::FAILURE;
+        }
 
         $output->writeln(sprintf(
             '<info>IPs %s have been added to the list</info>',

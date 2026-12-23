@@ -40,16 +40,19 @@ class RestrictIp extends Command
     private ConfigInterface $config;
     private Manager $cacheManager;
     private IpRangeParser $ipRangeParser;
+    private RestrictInterface $restrict;
 
     public function __construct(
         ConfigInterface $config,
         Manager $cacheManager,
-        ?IpRangeParser $ipRangeParser = null
+        ?IpRangeParser $ipRangeParser = null,
+        ?RestrictInterface $restrict = null
     ) {
         parent::__construct();
         $this->config = $config;
         $this->cacheManager = $cacheManager;
         $this->ipRangeParser = $ipRangeParser ?? ObjectManager::getInstance()->get(IpRangeParser::class);
+        $this->restrict = $restrict ?? ObjectManager::getInstance()->get(RestrictInterface::class);
     }
 
     protected function configure(): void
@@ -71,6 +74,11 @@ class RestrictIp extends Command
         $rawRanges = trim((string) $input->getArgument('ip'));
 
         if ($rawRanges === 'disable') {
+            if (!$this->restrict->isEnabled()) {
+                $output->writeln('<info>Admin IP restriction is already disabled</info>');
+                return Command::SUCCESS;
+            }
+
             try {
                 $this->config->saveConfig(
                     RestrictInterface::XML_PATH_ENABLED,
@@ -83,7 +91,10 @@ class RestrictIp extends Command
                 return Command::FAILURE;
             }
 
-            $this->cacheManager->clean(['config']);
+            if (!$this->cleanConfigCache($output)) {
+                return Command::FAILURE;
+            }
+
             $output->writeln('<info>Admin IP restriction has been disabled</info>');
 
             return Command::SUCCESS;
@@ -97,6 +108,12 @@ class RestrictIp extends Command
         }
 
         $normalized = implode(',', $validatedRanges);
+
+        if ($this->restrict->isEnabled() && $this->restrict->getAllowedRanges() === $validatedRanges) {
+            $output->writeln('<info>No changes have been made</info>');
+            return Command::SUCCESS;
+        }
+
         $inTransaction = false;
 
         try {
@@ -131,9 +148,27 @@ class RestrictIp extends Command
             return Command::FAILURE;
         }
 
-        $this->cacheManager->clean(['config']);
+        if (!$this->cleanConfigCache($output)) {
+            return Command::FAILURE;
+        }
+
         $output->writeln(sprintf('<info>Authorized IP list replaced and enabled: %s</info>', $normalized));
 
         return Command::SUCCESS;
+    }
+
+    private function cleanConfigCache(OutputInterface $output): bool
+    {
+        try {
+            $this->cacheManager->clean(['config']);
+        } catch (Throwable $e) {
+            $output->writeln(sprintf(
+                '<error>Configuration was saved, but cleaning the config cache failed: %s</error>',
+                $e->getMessage()
+            ));
+            return false;
+        }
+
+        return true;
     }
 }

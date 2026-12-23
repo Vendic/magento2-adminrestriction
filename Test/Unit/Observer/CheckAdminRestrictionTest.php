@@ -74,7 +74,7 @@ class CheckAdminRestrictionTest extends TestCase
         $scopeConfig = $this->createMock(ScopeConfigInterface::class);
         $scopeConfig->expects($this->once())
             ->method('isSetFlag')
-            ->with(CheckAdminRestriction::XML_PATH_CONFIG_ENABLE)
+            ->with('twofactorauth/general/enable')
             ->willReturn(true);
 
         $observer = $this->createObserver(
@@ -127,7 +127,7 @@ class CheckAdminRestrictionTest extends TestCase
         $scopeConfig = $this->createMock(ScopeConfigInterface::class);
         $scopeConfig->expects($this->once())
             ->method('isSetFlag')
-            ->with(CheckAdminRestriction::XML_PATH_CONFIG_ENABLE)
+            ->with('twofactorauth/general/enable')
             ->willReturn(false);
 
         $observer = $this->createObserver(
@@ -274,7 +274,7 @@ class CheckAdminRestrictionTest extends TestCase
         if ($scopeConfig === null) {
             $scopeConfig = $this->createStub(ScopeConfigInterface::class);
             $scopeConfig->method('isSetFlag')->willReturnCallback(
-                static fn (string $path): bool => $path === CheckAdminRestriction::XML_PATH_CONFIG_ENABLE
+                static fn (string $path): bool => $path === 'twofactorauth/general/enable'
                     ? $tfaConfigEnabled
                     : false
             );

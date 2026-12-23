@@ -31,10 +31,25 @@ class RestrictIpTest extends TestCase
         $cacheManager = $this->createMock(Manager::class);
         $cacheManager->expects($this->once())->method('clean')->with(['config']);
 
-        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser()));
+        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser(), $this->createRestrictStub(true, ['192.0.2.2'])));
         $exitCode = $tester->execute(['ip' => ' disable ']);
 
         self::assertSame(Command::SUCCESS, $exitCode);
+    }
+
+    public function testDisableSkipsWriteAndCacheCleanWhenAlreadyDisabled(): void
+    {
+        $config = $this->createMock(ConfigInterface::class);
+        $config->expects($this->never())->method('saveConfig');
+
+        $cacheManager = $this->createMock(Manager::class);
+        $cacheManager->expects($this->never())->method('clean');
+
+        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser(), $this->createRestrictStub(false, ['192.0.2.2'])));
+        $exitCode = $tester->execute(['ip' => 'disable']);
+
+        self::assertSame(Command::SUCCESS, $exitCode);
+        self::assertStringContainsString('already disabled', $tester->getDisplay());
     }
 
     public function testReplacesNormalizedListAndEnablesAtomicallyInsideTransaction(): void
@@ -55,7 +70,7 @@ class RestrictIpTest extends TestCase
         $cacheManager = $this->createMock(Manager::class);
         $cacheManager->expects($this->once())->method('clean')->with(['config']);
 
-        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser()));
+        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser(), $this->createRestrictStub(false, [])));
         $exitCode = $tester->execute(['ip' => ' 192.0.2.2 , 192.0.2.0/24 , 192.0.2.2 ; 2001:db8::/32 ']);
 
         self::assertSame(Command::SUCCESS, $exitCode);
@@ -63,6 +78,23 @@ class RestrictIpTest extends TestCase
             [RestrictInterface::XML_PATH_AUTHORIZED_RANGES, '192.0.2.2,192.0.2.0/24,2001:db8::/32', 'default', 0],
             [RestrictInterface::XML_PATH_ENABLED, '1', 'default', 0],
         ], $savedCalls);
+    }
+
+    public function testReplaceSkipsWriteAndCacheCleanWhenAlreadyEnabledWithSameRanges(): void
+    {
+        $config = $this->createMock(ConfigResource::class);
+        $config->expects($this->never())->method('beginTransaction');
+        $config->expects($this->never())->method('saveConfig');
+
+        $cacheManager = $this->createMock(Manager::class);
+        $cacheManager->expects($this->never())->method('clean');
+
+        $restrict = $this->createRestrictStub(true, ['192.0.2.2', '2001:db8::/32']);
+        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser(), $restrict));
+        $exitCode = $tester->execute(['ip' => ' 192.0.2.2 , 2001:db8::/32 ']);
+
+        self::assertSame(Command::SUCCESS, $exitCode);
+        self::assertStringContainsString('No changes have been made', $tester->getDisplay());
     }
 
     /**
@@ -91,7 +123,7 @@ class RestrictIpTest extends TestCase
         $cacheManager = $this->createMock(Manager::class);
         $cacheManager->expects($this->never())->method('clean');
 
-        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser()));
+        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser(), $this->createRestrictStub(false, [])));
         $exitCode = $tester->execute(['ip' => $input]);
 
         self::assertSame(Command::FAILURE, $exitCode);
@@ -118,7 +150,7 @@ class RestrictIpTest extends TestCase
         $cacheManager = $this->createMock(Manager::class);
         $cacheManager->expects($this->never())->method('clean');
 
-        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser()));
+        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser(), $this->createRestrictStub(false, [])));
         $exitCode = $tester->execute(['ip' => '192.0.2.2']);
 
         self::assertSame(Command::FAILURE, $exitCode);
@@ -135,10 +167,62 @@ class RestrictIpTest extends TestCase
         $cacheManager = $this->createMock(Manager::class);
         $cacheManager->expects($this->never())->method('clean');
 
-        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser()));
+        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser(), $this->createRestrictStub(true, ['192.0.2.2'])));
         $exitCode = $tester->execute(['ip' => 'disable']);
 
         self::assertSame(Command::FAILURE, $exitCode);
         self::assertStringContainsString('Cannot save', $tester->getDisplay());
+    }
+
+    public function testReportsPartialSuccessWhenCacheCleanFailsAfterReplace(): void
+    {
+        $config = $this->createMock(ConfigResource::class);
+        $config->expects($this->once())->method('beginTransaction');
+        $config->expects($this->once())->method('commit');
+        $config->expects($this->never())->method('rollBack');
+        $config->expects($this->exactly(2))->method('saveConfig')->willReturnSelf();
+
+        $cacheManager = $this->createMock(Manager::class);
+        $cacheManager->expects($this->once())
+            ->method('clean')
+            ->with(['config'])
+            ->willThrowException(new RuntimeException('Cache backend down'));
+
+        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser(), $this->createRestrictStub(false, [])));
+        $exitCode = $tester->execute(['ip' => '192.0.2.2']);
+
+        self::assertSame(Command::FAILURE, $exitCode);
+        self::assertStringContainsString('Configuration was saved, but cleaning the config cache failed', $tester->getDisplay());
+        self::assertStringContainsString('Cache backend down', $tester->getDisplay());
+    }
+
+    public function testReportsPartialSuccessWhenCacheCleanFailsAfterDisable(): void
+    {
+        $config = $this->createMock(ConfigInterface::class);
+        $config->expects($this->once())->method('saveConfig');
+
+        $cacheManager = $this->createMock(Manager::class);
+        $cacheManager->expects($this->once())
+            ->method('clean')
+            ->with(['config'])
+            ->willThrowException(new RuntimeException('Cache backend down'));
+
+        $tester = new CommandTester(new RestrictIp($config, $cacheManager, new IpRangeParser(), $this->createRestrictStub(true, ['192.0.2.2'])));
+        $exitCode = $tester->execute(['ip' => 'disable']);
+
+        self::assertSame(Command::FAILURE, $exitCode);
+        self::assertStringContainsString('Configuration was saved, but cleaning the config cache failed', $tester->getDisplay());
+    }
+
+    /**
+     * @param string[] $ranges
+     */
+    private function createRestrictStub(bool $enabled, array $ranges): RestrictInterface
+    {
+        $restrict = $this->createStub(RestrictInterface::class);
+        $restrict->method('isEnabled')->willReturn($enabled);
+        $restrict->method('getAllowedRanges')->willReturn($ranges);
+
+        return $restrict;
     }
 }

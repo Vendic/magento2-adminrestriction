@@ -157,4 +157,28 @@ class AddRestrictIpTest extends TestCase
         self::assertSame(Command::FAILURE, $exitCode);
         self::assertStringContainsString('DB write failed', $tester->getDisplay());
     }
+
+    public function testReportsPartialSuccessAndReturnsFailureWhenCacheCleanThrows(): void
+    {
+        $scopeConfig = $this->createMock(ConfigInterface::class);
+        $scopeConfig->expects($this->once())
+            ->method('saveConfig')
+            ->with(RestrictInterface::XML_PATH_AUTHORIZED_RANGES, '192.0.2.2', 'default', 0);
+
+        $cacheManager = $this->createMock(Manager::class);
+        $cacheManager->expects($this->once())
+            ->method('clean')
+            ->with(['config'])
+            ->willThrowException(new RuntimeException('Redis unreachable'));
+
+        $restrict = $this->createStub(RestrictInterface::class);
+        $restrict->method('getAllowedRanges')->willReturn([]);
+
+        $tester = new CommandTester(new AddRestrictIp($scopeConfig, $restrict, $cacheManager, new IpRangeParser()));
+        $exitCode = $tester->execute(['ip' => '192.0.2.2']);
+
+        self::assertSame(Command::FAILURE, $exitCode);
+        self::assertStringContainsString('was saved, but cleaning the config cache failed', $tester->getDisplay());
+        self::assertStringContainsString('Redis unreachable', $tester->getDisplay());
+    }
 }

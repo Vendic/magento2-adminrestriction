@@ -121,20 +121,22 @@ class RestrictTest extends TestCase
     }
 
     /**
-     * Verifies Magento's real interception stack registers BypassTwoFactorAuth on TfaSession.
+     * Verifies Magento's real interception stack registers BypassTwoFactorAuth on TfaSession
+     * and grants 2FA bypass when the module is enabled and REMOTE_ADDR is allowed.
      */
-    public function testTfaSessionInterceptorExecutesBypassTwoFactorAuthPlugin(): void
+    public function testTfaSessionInterceptorGrantsBypassWhenEnabledAndAllowed(): void
     {
         $config = $this->objectManager->get(MutableScopeConfigInterface::class);
         $config->setValue('twofactorauth/general/enable', '1', 'default');
         $config->setValue('twofactorauth/general/disable_in_developer_mode', '0', 'default');
+        $config->setValue(RestrictInterface::XML_PATH_ENABLED, '1', 'default');
 
         $this->prepareRequest(self::ALLOWED_IP, []);
 
-        $this->objectManager->removeSharedInstance(TfaSession::class);
-        $this->objectManager->removeSharedInstance(BypassTwoFactorAuth::class);
-        $this->objectManager->removeSharedInstance(RestrictInterface::class);
-        $this->objectManager->addSharedInstance($this->createRestrict(State::MODE_PRODUCTION), RestrictInterface::class);
+        $restrictFixture = $this->createRestrict(State::MODE_PRODUCTION);
+        $this->objectManager->removeSharedInstance(RestrictInterface::class, true);
+        $this->objectManager->addSharedInstance($restrictFixture, RestrictInterface::class, true);
+        self::assertSame($restrictFixture, $this->objectManager->get(RestrictInterface::class));
 
         $pluginList = $this->objectManager->get(PluginList::class);
         $plugins = $pluginList->getNext(TfaSession::class, 'isGranted');
@@ -143,16 +145,29 @@ class RestrictTest extends TestCase
         $tfaSession = $this->objectManager->create(TfaSession::class);
         self::assertInstanceOf(TfaSession::class, $tfaSession);
         self::assertTrue($tfaSession->isGranted());
+    }
 
-        // When module is disabled, the intercepted TfaSession must not grant bypass.
+    /**
+     * Isolated test method verifying the intercepted TfaSession does not grant bypass
+     * when MSP_AdminRestriction is disabled (avoids PluginList::getPlugin() instance caching across cases).
+     */
+    public function testTfaSessionInterceptorDeniesBypassWhenModuleDisabled(): void
+    {
+        $config = $this->objectManager->get(MutableScopeConfigInterface::class);
+        $config->setValue('twofactorauth/general/enable', '1', 'default');
+        $config->setValue('twofactorauth/general/disable_in_developer_mode', '0', 'default');
         $config->setValue(RestrictInterface::XML_PATH_ENABLED, '0', 'default');
-        $this->objectManager->removeSharedInstance(TfaSession::class);
-        $this->objectManager->removeSharedInstance(BypassTwoFactorAuth::class);
-        $this->objectManager->removeSharedInstance(RestrictInterface::class);
-        $this->objectManager->addSharedInstance($this->createRestrict(State::MODE_PRODUCTION), RestrictInterface::class);
 
-        $disabledSession = $this->objectManager->create(TfaSession::class);
-        self::assertFalse($disabledSession->isGranted());
+        $this->prepareRequest(self::ALLOWED_IP, []);
+
+        $restrictFixture = $this->createRestrict(State::MODE_PRODUCTION);
+        $this->objectManager->removeSharedInstance(RestrictInterface::class, true);
+        $this->objectManager->addSharedInstance($restrictFixture, RestrictInterface::class, true);
+        self::assertSame($restrictFixture, $this->objectManager->get(RestrictInterface::class));
+
+        $tfaSession = $this->objectManager->create(TfaSession::class);
+        self::assertInstanceOf(TfaSession::class, $tfaSession);
+        self::assertFalse($tfaSession->isGranted());
     }
 
     public function testTwoFactorAuthIsNotBypassedWhenModuleIsDisabled(): void
